@@ -104,6 +104,47 @@ pub fn fix_study_examples(path: &Path, dry_run: bool) -> anyhow::Result<Value> {
     }
     Ok(result)
 }
+/// Plain-language names for the public word lists; existing databases keep their original source labels otherwise.
+const WORD_LIST_LABELS: &[(&str, &str, &str)] = &[
+    (
+        "ngsl_core",
+        "基础高频词",
+        "日常英语最常用的核心词，适合打基础。整理自 NGSL 新通用词表。",
+    ),
+    (
+        "ngsl_spoken",
+        "日常口语词",
+        "日常对话中最常用的词。整理自 NGSL-S 口语词表。",
+    ),
+    (
+        "nawl",
+        "学术英语词",
+        "论文和大学教材常见词，建议学完基础高频词后再学。整理自 NAWL 学术词表。",
+    ),
+    (
+        "tsl",
+        "托业职场词",
+        "TOEIC 托业考试和职场常见词。整理自 TSL 托业词表。",
+    ),
+    (
+        "bsl",
+        "商务英语词",
+        "商务沟通和办公场景常用词。整理自 BSL 商务词表。",
+    ),
+];
+pub fn relabel_word_lists(path: &Path) -> anyhow::Result<Value> {
+    let mut c = crate::reminders::open_writer(path)?;
+    let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let mut updated = 0;
+    for (id, title, description) in WORD_LIST_LABELS {
+        updated += tx.execute(
+            "UPDATE vocabulary_lists SET title=?2,description=?3 WHERE list_id=?1 AND (title!=?2 OR description!=?3)",
+            rusqlite::params![id, title, description],
+        )?;
+    }
+    tx.commit()?;
+    Ok(json!({"word_lists_relabeled":updated}))
+}
 pub fn create_admin(path: &Path, password: &str, config: &api::Config) -> anyhow::Result<Value> {
     ensure!(
         (1..=128).contains(&password.chars().count()),

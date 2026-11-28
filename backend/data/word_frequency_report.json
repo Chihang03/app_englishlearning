@@ -17,7 +17,7 @@
   "lists": [
     {
       "list_id": "ngsl_core",
-      "title": "NGSL 通用高频",
+      "title": "基础高频词",
       "headword_count": 2796,
       "measured_headword_count": 2796,
       "missing_headwords": [],
@@ -226,7 +226,7 @@
     },
     {
       "list_id": "ngsl_spoken",
-      "title": "NGSL-S 口语",
+      "title": "日常口语词",
       "headword_count": 719,
       "measured_headword_count": 719,
       "missing_headwords": [],
@@ -435,7 +435,7 @@
     },
     {
       "list_id": "nawl",
-      "title": "NAWL 学术英语",
+      "title": "学术英语词",
       "headword_count": 916,
       "measured_headword_count": 916,
       "missing_headwords": [],
@@ -644,7 +644,7 @@
     },
     {
       "list_id": "tsl",
-      "title": "TSL TOEIC",
+      "title": "托业职场词",
       "headword_count": 1170,
       "measured_headword_count": 1168,
       "missing_headwords": [
@@ -856,7 +856,7 @@
     },
     {
       "list_id": "bsl",
-      "title": "BSL 商务英语",
+      "title": "商务英语词",
       "headword_count": 1678,
       "measured_headword_count": 1678,
       "missing_headwords": [],

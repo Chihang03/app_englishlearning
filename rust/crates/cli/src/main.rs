@@ -50,6 +50,11 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Apply plain-language names to the public word lists; idempotent.
+    RelabelWordLists {
+        #[arg(long)]
+        database: PathBuf,
+    },
     /// Consistent SQLite backup, including committed WAL contents.
     Backup {
         #[arg(long)]
@@ -221,6 +226,10 @@ fn main() -> Result<()> {
         Command::FixStudyExamples { database, dry_run } => println!(
             "{}",
             english_storage::operations::fix_study_examples(&database, dry_run)?
+        ),
+        Command::RelabelWordLists { database } => println!(
+            "{}",
+            english_storage::operations::relabel_word_lists(&database)?
         ),
         Command::Backup { database, output } => println!(
             "{}",

@@ -37,32 +37,32 @@ DICTIONARY_ASSETS = Path(
 
 PACKS = [
     {
-        "id": "ngsl_core", "title": "NGSL 通用高频",
-        "description": "日常通用英语高频词，按来源频率顺序；不是 CEFR 等级。",
+        "id": "ngsl_core", "title": "基础高频词",
+        "description": "日常英语最常用的核心词，适合打基础。整理自 NGSL 新通用词表。",
         "source_url": "https://www.newgeneralservicelist.com/new-general-service-list",
         "license": "CC BY-SA 4.0", "sort_order": 10, "default_selected": True,
     },
     {
-        "id": "ngsl_spoken", "title": "NGSL-S 口语",
-        "description": "高频口语词；按来源词表顺序，不代表难度等级。",
+        "id": "ngsl_spoken", "title": "日常口语词",
+        "description": "日常对话中最常用的词。整理自 NGSL-S 口语词表。",
         "source_url": "https://www.newgeneralservicelist.com/ngsl-spoken",
         "license": "CC BY-SA 4.0", "sort_order": 20,
     },
     {
-        "id": "nawl", "title": "NAWL 学术英语",
-        "description": "学术英语常用词，适合论文和大学教材；不是难度等级。",
+        "id": "nawl", "title": "学术英语词",
+        "description": "论文和大学教材常见词，建议学完基础高频词后再学。整理自 NAWL 学术词表。",
         "source_url": "https://www.newgeneralservicelist.com/new-academic-word-list",
         "license": "CC BY-SA 4.0", "sort_order": 30,
     },
     {
-        "id": "tsl", "title": "TSL TOEIC",
-        "description": "TOEIC 备考领域词汇；不是 CEFR 等级。",
+        "id": "tsl", "title": "托业职场词",
+        "description": "TOEIC 托业考试和职场常见词。整理自 TSL 托业词表。",
         "source_url": "https://www.newgeneralservicelist.com/toeic-service-list",
         "license": "CC BY-SA 4.0", "sort_order": 40,
     },
     {
-        "id": "bsl", "title": "BSL 商务英语",
-        "description": "商务英语工作场景词汇；不是难度等级。",
+        "id": "bsl", "title": "商务英语词",
+        "description": "商务沟通和办公场景常用词。整理自 BSL 商务词表。",
         "source_url": "https://www.newgeneralservicelist.com/business-service-list",
         "license": "CC BY-SA 4.0", "sort_order": 50,
     },
