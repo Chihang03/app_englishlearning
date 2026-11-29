@@ -73,7 +73,7 @@ python3 performance_preflight.py --database /data/vocabulary.db \
 
 切换脚本在一致性备份完成后、启动新服务前调用 `fix-study-examples`，结果保存在备份目录的 `fixed-example-repair.json`。正在显示的旧题继续按原题作答，之后使用整理后的固定句。回退程序时继续使用当前学习数据与固定句。
 
-随后调用 `relabel-word-lists`，把公共词库名称和说明更新为易懂的中文表述（例如 NGSL 改称“基础高频词”），结果保存在 `word-list-labels.json`。只改 `vocabulary_lists` 的标题与说明，重复执行无变化。
+随后调用 `relabel-word-lists`，把公共词库名称和说明更新为易懂的中文表述（例如 NGSL 改称“基础高频词”），结果保存在 `word-list-labels.json`。同一步骤删除已停用的“内置例词”（`starter_examples`）词表及其选择记录和成员映射，单词、义项和学习进度保留，结果中的 `word_lists_removed` 记录删除数量。重复执行无变化。
 
 ```sh
 /release/deploy/switch-rust-release.sh --rollback /var/backups/englishlearning-rust-<UTC>

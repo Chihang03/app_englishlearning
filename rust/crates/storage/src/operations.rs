@@ -132,6 +132,8 @@ const WORD_LIST_LABELS: &[(&str, &str, &str)] = &[
         "商务沟通和办公场景常用词。整理自 BSL 商务词表。",
     ),
 ];
+/// Retired public lists. Only the list and its selections and mappings go; words, senses and progress stay.
+const RETIRED_WORD_LISTS: &[&str] = &["starter_examples"];
 pub fn relabel_word_lists(path: &Path) -> anyhow::Result<Value> {
     let mut c = crate::reminders::open_writer(path)?;
     let tx = c.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -142,8 +144,20 @@ pub fn relabel_word_lists(path: &Path) -> anyhow::Result<Value> {
             rusqlite::params![id, title, description],
         )?;
     }
+    let mut removed = 0;
+    for id in RETIRED_WORD_LISTS {
+        for table in [
+            "user_vocabulary_lists",
+            "word_list_memberships",
+            "word_list_learning_units",
+            "word_list_learning_scopes",
+        ] {
+            tx.execute(&format!("DELETE FROM {table} WHERE list_id=?"), [id])?;
+        }
+        removed += tx.execute("DELETE FROM vocabulary_lists WHERE list_id=?", [id])?;
+    }
     tx.commit()?;
-    Ok(json!({"word_lists_relabeled":updated}))
+    Ok(json!({"word_lists_relabeled":updated,"word_lists_removed":removed}))
 }
 pub fn create_admin(path: &Path, password: &str, config: &api::Config) -> anyhow::Result<Value> {
     ensure!(

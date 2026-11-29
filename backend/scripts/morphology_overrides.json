@@ -710,12 +710,7 @@
       "sense_keys": [
         "zh:b-en-zh_hans0032619.002"
       ],
-      "memberships": [
-        {
-          "list_id": "starter_examples",
-          "position": 10001
-        }
-      ]
+      "memberships": []
     }
   ]
 }

@@ -28,21 +28,18 @@ from .source_completions import SOURCE_COMPLETIONS_PATH, seed_missing_sources
 BASE_DIR = Path(__file__).resolve().parents[1]
 
 # Runtime data (the SQLite file) lives wherever DATA_DIR points, so a deployment
-# can keep it on a persistent volume outside the source tree. The seed word list
-# ships with the code and is always read from the repository.
+# can keep it on a persistent volume outside the source tree. Curated senses
+# ship with the code and are always read from the repository.
 DATA_DIR = Path(os.environ["DATA_DIR"]).expanduser().resolve() if os.environ.get("DATA_DIR") else BASE_DIR / "data"
 DB_PATH = DATA_DIR / "vocabulary.db"
-SEED_PATH = BASE_DIR / "data" / "seed_words.json"
+CURATED_SENSES_PATH = BASE_DIR / "data" / "curated_senses.json"
 VOCABULARY_CATALOG_PATH = BASE_DIR / "data" / "vocabulary_catalog.json"
-STARTER_LIST = {
-    "list_id": "starter_examples",
-    "title": "内置例词",
-    "description": "应用自带的示例词，可随时取消选择。",
-    "source_url": "",
-    "source_word_count": 0,
-    "sort_order": 0,
-    "default_selected": 1,
-}
+# Retired public lists. Their rows are removed from existing databases; the
+# words, senses and learners' progress stay in the shared library.
+RETIRED_LIST_IDS = ("starter_examples",)
+# Provenance of the hand-written senses in CURATED_SENSES_PATH. Stored on
+# senses and referenced by semantic reviews, so the value stays stable.
+CURATED_SENSE_SOURCE = "内置例词"
 
 # With several people reviewing at once, a writer can find the database briefly
 # locked. Waiting beats failing the request.
@@ -91,7 +88,7 @@ def _startup_fingerprint() -> str:
     from .chinese_sentences import DEFAULT_SENTENCES
     from .learning_units import CONFIG_PATH
     from .semantic_review import BUNDLE_PATH
-    paths = [*sorted((BASE_DIR / "app").glob("*.py")), SEED_PATH, VOCABULARY_CATALOG_PATH,
+    paths = [*sorted((BASE_DIR / "app").glob("*.py")), CURATED_SENSES_PATH, VOCABULARY_CATALOG_PATH,
              WORD_FORMS_PATH, WORD_FREQUENCIES_PATH, SOURCE_COMPLETIONS_PATH,
              DEFAULT_SUPPLEMENTS, DEFAULT_SENTENCES, CONFIG_PATH, BUNDLE_PATH]
     digest = hashlib.sha256()
@@ -135,7 +132,7 @@ def init_database(*, force_sync: bool = False) -> None:
 
 def _sync_database_content() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    seed_words()
+    remove_retired_lists()
     seed_vocabulary_catalog()
     sync_gloss_translations(DB_PATH, strict=False)
     with connect() as conn:
@@ -165,53 +162,33 @@ def _enable_wal() -> None:
         conn.close()
 
 
-def seed_words() -> None:
-    """Load the bundled starter words into the shared library (owner_id NULL)."""
-    if not SEED_PATH.exists():
-        return
-    words = json.loads(SEED_PATH.read_text(encoding="utf-8"))
+def remove_retired_lists() -> None:
+    """Drop retired public lists and every selection or mapping that names them."""
+    placeholders = ",".join("?" for _ in RETIRED_LIST_IDS)
     with connect() as conn:
-        conn.executemany(
-            """
-            INSERT OR IGNORE INTO words(
-                owner_id, word, part_of_speech, definition_cn, definition_en,
-                example_sentence, example_translation_cn, pronunciation
-            )
-            VALUES(
-                NULL, :word, :part_of_speech, :definition_cn, :definition_en,
-                :example_sentence, :example_translation_cn, :pronunciation
-            )
-            """,
-            words,
-        )
-        conn.executemany(
-            """
-            UPDATE words
-            SET example_translation_cn = COALESCE(NULLIF(example_translation_cn, ''), :example_translation_cn)
-            WHERE word = :word AND owner_id IS NULL
-            """,
-            words,
-        )
+        for table in ("user_vocabulary_lists", "word_list_memberships",
+                      "word_list_learning_units", "word_list_learning_scopes", "vocabulary_lists"):
+            conn.execute(f"DELETE FROM {table} WHERE list_id IN ({placeholders})", RETIRED_LIST_IDS)
 
 
 def seed_vocabulary_catalog() -> None:
     """Copy the bundled, example-complete catalog into SQLite for fast queries."""
     catalog_bytes = VOCABULARY_CATALOG_PATH.read_bytes() if VOCABULARY_CATALOG_PATH.exists() else b'{"lists":[],"words":[]}'
-    seed_bytes = SEED_PATH.read_bytes() if SEED_PATH.exists() else b'[]'
-    fingerprint = json_fingerprint(catalog_bytes, seed_bytes)
+    curated_bytes = CURATED_SENSES_PATH.read_bytes() if CURATED_SENSES_PATH.exists() else b'[]'
+    fingerprint = json_fingerprint(catalog_bytes, curated_bytes)
     with connect() as conn:
         stored = conn.execute("SELECT value FROM vocabulary_catalog_state WHERE key='fingerprint'").fetchone()
         if stored and (stored[0] == fingerprint
-                       or stored[0] in legacy_catalog_fingerprints(catalog_bytes, seed_bytes)):
+                       or stored[0] in legacy_catalog_fingerprints(catalog_bytes, curated_bytes)):
             if stored[0] != fingerprint:
                 conn.execute("UPDATE vocabulary_catalog_state SET value=? WHERE key='fingerprint'", (fingerprint,))
             migrate_legacy_progress(conn)
             sync_learning_units(conn)
             return
     catalog = json.loads(catalog_bytes)
-    seed_entries = json.loads(seed_bytes)
+    curated_entries = json.loads(curated_bytes)
 
-    lists = [STARTER_LIST, *catalog.get("lists", [])]
+    lists = catalog.get("lists", [])
     words = catalog.get("words", [])
     list_ids = {item.get("id", item.get("list_id")) for item in lists}
     if words and catalog.get("format_version") != 2:
@@ -262,7 +239,7 @@ def seed_vocabulary_catalog() -> None:
             conn.execute("UPDATE word_senses SET active=0 WHERE source='macOS Dictionary'")
             conn.execute("UPDATE sense_examples SET active=0 WHERE source='macOS Dictionary'")
 
-        starter_by_word = {s["word"]: s for s in seed_entries}
+        curated_by_word = {s["word"]: s for s in curated_entries}
 
         for item in words:
             word = str(item["word"]).strip()
@@ -313,58 +290,40 @@ def seed_vocabulary_catalog() -> None:
                 ],
             )
             senses = list(item["senses"])
-            if word in starter_by_word:
-                starter = authored_sense(starter_by_word[word], "内置例词")[0]
+            if word in curated_by_word:
+                curated = authored_sense(curated_by_word[word], CURATED_SENSE_SOURCE)[0]
                 # Merge a curated example into an exactly matching meaning.
                 # A separate legacy gloss is never attached to another sense.
-                matching = [s for s in senses if s["definition_cn"] == starter["definition_cn"]
-                            and s["part_of_speech"] == starter["part_of_speech"]]
+                matching = [s for s in senses if s["definition_cn"] == curated["definition_cn"]
+                            and s["part_of_speech"] == curated["part_of_speech"]]
                 historical = conn.execute(
                     "SELECT 1 FROM word_senses WHERE word_id=? AND sense_key=? AND active=1",
-                    (word_id, starter['key']),
+                    (word_id, curated['key']),
                 ).fetchone()
                 if historical:
                     # A newly matching dictionary sense must not replace the
                     # curated identity already used by learners' saved cards.
-                    senses += [starter]
+                    senses += [curated]
                 elif len(matching) == 1:
-                    for ex in starter["examples"]:
+                    for ex in curated["examples"]:
                         if not any(e["sentence"] == ex["sentence"] for e in matching[0]["examples"]):
                             matching[0]["examples"].append(ex)
                 else:
-                    senses += [starter]
+                    senses += [curated]
             save_senses(conn, word_id, senses)
 
-        # Curated starter/private pairs can be preserved without guessing which
+        # Curated/private pairs can be preserved without guessing which
         # meaning an imported, flattened dictionary record was exercising.
-        for seed in seed_entries:
-            row = conn.execute("SELECT id FROM words WHERE owner_id IS NULL AND word=?", (seed["word"],)).fetchone()
+        for entry in curated_entries:
+            row = conn.execute("SELECT id FROM words WHERE owner_id IS NULL AND word=?", (entry["word"],)).fetchone()
             if row and not conn.execute("SELECT 1 FROM word_senses WHERE word_id=? AND active=1", (row[0],)).fetchone():
-                save_senses(conn, row[0], authored_sense(seed, "内置例词"))
+                save_senses(conn, row[0], authored_sense(entry, CURATED_SENSE_SOURCE))
         for row in conn.execute("SELECT * FROM words WHERE owner_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM word_senses WHERE word_id=words.id)").fetchall():
             if row["example_sentence"].strip():
                 save_senses(conn, row["id"], authored_sense(dict(row)))
         migrate_legacy_progress(conn)
 
         apply_word_overrides(conn)
-
-        # The original sample entries remain selectable even before a generated
-        # catalog is present, and stay available as a small fallback collection.
-        if SEED_PATH.exists():
-            seed_words = json.loads(SEED_PATH.read_text(encoding="utf-8"))
-            for position, seed in enumerate(seed_words, start=1):
-                row = conn.execute(
-                    "SELECT id FROM words WHERE owner_id IS NULL AND word = ?",
-                    (seed["word"],),
-                ).fetchone()
-                if row is not None:
-                    conn.execute(
-                        """
-                        INSERT OR IGNORE INTO word_list_memberships(list_id, word_id, position)
-                        VALUES (?, ?, ?)
-                        """,
-                        (STARTER_LIST["list_id"], int(row["id"]), position),
-                    )
 
         conn.execute(
             """

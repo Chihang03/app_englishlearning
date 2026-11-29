@@ -21,7 +21,7 @@ class StudyToolsTests(unittest.TestCase):
         source = self.directory / "catalog.json"
         source.write_text(json.dumps(catalog(), ensure_ascii=False))
         for name, value in [("DATA_DIR", self.directory), ("DB_PATH", self.directory / "test.db"),
-                            ("SEED_PATH", self.directory / "missing"), ("VOCABULARY_CATALOG_PATH", source)]:
+                            ("CURATED_SENSES_PATH", self.directory / "missing"), ("VOCABULARY_CATALOG_PATH", source)]:
             patched = patch.object(database, name, value)
             patched.start()
             self.addCleanup(patched.stop)

@@ -63,7 +63,7 @@ class SenseLearningTests(unittest.TestCase):
         self.directory=Path(temporary.name);self.catalog_path=self.directory/'catalog.json'
         self.catalog_path.write_text(json.dumps(catalog(),ensure_ascii=False))
         for name,value in [("DATA_DIR",self.directory),("DB_PATH",self.directory/'test.db'),
-                           ("SEED_PATH",self.directory/'no-seed.json'),("VOCABULARY_CATALOG_PATH",self.catalog_path),
+                           ("CURATED_SENSES_PATH",self.directory/'no-seed.json'),("VOCABULARY_CATALOG_PATH",self.catalog_path),
                            ("WORD_FREQUENCIES_PATH",self.directory/'no-frequencies.json')]:
             p=patch.object(database,name,value);p.start();self.addCleanup(p.stop)
         self.client=TestClient(app);self.client.__enter__();self.addCleanup(self.client.__exit__,None,None,None)
@@ -85,9 +85,9 @@ class SenseLearningTests(unittest.TestCase):
         seed = {'word': 'address', 'pronunciation': 'address', 'part_of_speech': '名词',
                 'definition_cn': '住址', 'definition_en': None,
                 'example_sentence': 'Their address is in London.', 'example_translation_cn': None}
-        seed_path = self.directory / 'starter.json'
+        seed_path = self.directory / 'curated.json'
         seed_path.write_text(json.dumps([seed], ensure_ascii=False))
-        with patch.object(database, 'SEED_PATH', seed_path):
+        with patch.object(database, 'CURATED_SENSES_PATH', seed_path):
             database.init_database()
             with database.connect() as conn:
                 original = conn.execute("""SELECT s.id,e.id AS example_id,b.learning_unit_id
@@ -634,7 +634,7 @@ class LegacySenseMigrationTests(unittest.TestCase):
                 conn.execute("INSERT INTO srs_state(user_id,word_id,review_count,correct_count,next_review_date,status) VALUES(1,?,8,8,'2099-01-01','Mature')",(wid,))
                 conn.execute("INSERT INTO review_history(user_id,word_id,review_time,user_answer,is_correct) VALUES(1,?,'old','old-answer',1)",(wid,))
             conn.execute('PRAGMA user_version=4');conn.commit();conn.close()
-            with patch.object(database,'DATA_DIR',folder),patch.object(database,'DB_PATH',path),patch.object(database,'SEED_PATH',folder/'missing'),patch.object(database,'VOCABULARY_CATALOG_PATH',source):
+            with patch.object(database,'DATA_DIR',folder),patch.object(database,'DB_PATH',path),patch.object(database,'CURATED_SENSES_PATH',folder/'missing'),patch.object(database,'VOCABULARY_CATALOG_PATH',source):
                 database.init_database();database.init_database()
                 with database.connect() as conn:
                     states=conn.execute('SELECT s.sense_key,p.status FROM sense_srs_state p JOIN word_senses s ON s.id=p.sense_id').fetchall()
