@@ -20,6 +20,7 @@ import { version } from "./version.json";
 import { ReadCache } from "./readCache";
 import { StudyContentCache } from "./studyContentCache";
 import { MeaningExposureQueue } from "./meaningExposure";
+import { HintQueue } from "./hintQueue";
 import { formatStudyTime } from "./studyTime";
 import { activateAppUpdate } from "./appWorker";
 import { OfflineLibrary } from "./OfflineLibrary";
@@ -32,6 +33,33 @@ import type { Card, ReviewResult, Settings, SpeechSettings, Stats, User, WordLis
 // If a browser never starts speech, retain the answer with a manual next-card
 // action. Once speech starts, only its end event allows automatic advancement.
 const SPEECH_START_TIMEOUT_MS = 8000;
+
+type NextPayload = { card: Card | null; message?: string; retry_after_seconds?: number };
+
+// Mirrors the server's grading: trimmed, whitespace-collapsed, case-folded.
+// Non-ASCII input is left to the server, whose Unicode case folding is authoritative.
+function localVerdict(answer: string, target: string): boolean | null {
+  const normalize = (value: string) => value.trim().split(/\s+/).filter(Boolean).join(" ");
+  const given = normalize(answer);
+  const expected = normalize(target);
+  if (!expected || /[^\x00-\x7f]/.test(given + expected)) return null;
+  return given.toLowerCase() === expected.toLowerCase();
+}
+
+// Shown at once while the server records the answer; replaced by its result.
+function provisionalReview(card: Card, answer: string, correct: boolean): ReviewResult {
+  const assisted = card.pronunciation_used || card.answer_exposed;
+  const independent = correct && !card.needs_correction && !assisted;
+  return {
+    sense_id: card.sense_id, learning_unit_id: card.learning_unit_id, example_id: card.example_id,
+    word: card.word, other_senses: [], is_correct: correct, is_independent: independent,
+    outcome: independent ? "independent" : correct && assisted && !card.needs_correction ? "assisted" : correct ? "corrected" : "incorrect",
+    is_blank: answer.trim() === "", correct_answer: card.answer_form, example_sentence: card.example_sentence,
+    memory: { known_candidate: false, confirmations: card.confirmations, stability_days: 0, difficulty: 0,
+      predicted_recall_probability: null, audit_recall_probability: 0, target_retention: 0, personalized: false },
+    srs_state: { correct_count: 0, interval_days: 0, next_review_date: "", status: card.status }
+  };
+}
 
 const emptyStats: Stats = {
   total_study_time_ms: 0,
@@ -170,6 +198,14 @@ function Trainer({ user, onSignedOut, onSessionChanged, updateAvailable, checkVe
   const openedFromNotification = useRef(new URLSearchParams(window.location.search).get("notification") === "study");
   const studyContentCache = useMemo(() => new StudyContentCache(user.id), [user.id]);
   const meaningExposureQueue = useMemo(() => new MeaningExposureQueue(user.id), [user.id]);
+  const hintQueue = useMemo(() => new HintQueue(user.id), [user.id]);
+  // Resolves once the answer in flight is recorded: true when its result stands.
+  const reviewTaskRef = useRef<Promise<boolean> | null>(null);
+  // The next card, requested while the correct sentence is read aloud. Any other
+  // write since then (mute, settings, meanings) discards it in favor of a fresh request.
+  const prefetchRef = useRef<{ after: string; writes: number; at: number; promise: Promise<NextPayload> } | null>(null);
+  const writeSeqRef = useRef(0);
+  const [awaitingCorrection, setAwaitingCorrection] = useState(false);
   const [resumeRequested, setResumeRequested] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
@@ -420,7 +456,35 @@ function Trainer({ user, onSignedOut, onSessionChanged, updateAvailable, checkVe
     }, force);
   }
 
+  function requestNext(): Promise<NextPayload> {
+    return (async () => {
+      await hintQueue.flush();
+      await meaningExposureQueue.flush();
+      return request<NextPayload>("/api/next");
+    })();
+  }
+
+  function prefetchNext(after: string) {
+    const entry = { after, writes: writeSeqRef.current, at: Date.now(), promise: requestNext() };
+    entry.promise.catch(() => {});
+    prefetchRef.current = entry;
+  }
+
+  async function takePrefetch(after: string): Promise<NextPayload | undefined> {
+    const entry = prefetchRef.current;
+    prefetchRef.current = null;
+    // An old prefetch may describe a round the server has since closed.
+    if (!entry || entry.after !== after || Date.now() - entry.at > 120000) return undefined;
+    try {
+      const payload = await entry.promise;
+      return writeSeqRef.current === entry.writes ? payload : undefined;
+    } catch { return undefined; }
+  }
+
   async function loadNext(preserveDraft = false) {
+    // Advancing right after a locally graded answer waits for its record.
+    const pendingReview = reviewTaskRef.current;
+    if (pendingReview && !(await pendingReview)) return;
     if (loadingRef.current || mutePendingRef.current || reviewingRef.current) return;
     const old = currentQuestionRef.current;
     cancelSpeechRef.current?.();
@@ -429,8 +493,8 @@ function Trainer({ user, onSignedOut, onSessionChanged, updateAvailable, checkVe
     setLoading(true);
     setMessage("");
     try {
-      await meaningExposureQueue.flush();
-      const payload = await request<{ card: Card | null; message?: string; retry_after_seconds?: number }>("/api/next");
+      const prefetched = preserveDraft ? (prefetchRef.current = null, undefined) : await takePrefetch(old.card?.attempt_id ?? "");
+      const payload = prefetched ?? await requestNext();
       if (!mountedRef.current) return;
       // Changing a filter may keep an unrelated round. Preserve its answer,
       // hints and result while updating the server's remaining count.
@@ -461,22 +525,64 @@ function Trainer({ user, onSignedOut, onSessionChanged, updateAvailable, checkVe
     }
   }
 
+  function showReview(source: Card, review: ReviewResult, readSentence: boolean) {
+    setResult(review);
+    if (!review.is_correct) {
+      setCard((current) => current?.attempt_id === source.attempt_id ? { ...current, needs_correction: true } : current);
+      setAnswer("");
+    }
+    if (pageRef.current === "study") {
+      if (readSentence) playSentence(review.example_sentence, review.is_correct);
+      focusAnswer();
+    }
+  }
+
   async function submitAnswer(value: string, readSentence = false) {
     if (!card || reviewingRef.current || deckMovingRef.current || loadingRef.current || submittingRef.current || hintPendingRef.current || mutePendingRef.current || result?.is_correct) return;
     if (result && value.trim() === "") return;
+    const source = card;
+    // Read before feedback renders: a new result restarts the active-time clock.
+    const activeResponseMs = Math.round(activeTimeRef.current);
     submittingRef.current = true;
     setSubmitting(true);
     setMessage("");
+    let settle: (ok: boolean) => void = () => {};
+    const task = new Promise<boolean>((resolve) => { settle = resolve; });
+    reviewTaskRef.current = task;
+    const finish = (ok: boolean) => {
+      if (reviewTaskRef.current === task) reviewTaskRef.current = null;
+      settle(ok);
+    };
+    // The grade is known locally, so feedback, reading and the next card do not
+    // wait for the network. The server still records and grades every answer.
+    const verdict = localVerdict(value, source.answer_form);
+    const provisional = verdict === null ? null : provisionalReview(source, value, verdict);
+    if (provisional) {
+      currentQuestionRef.current = { ...currentQuestionRef.current, result: provisional };
+      if (!provisional.is_correct) setAwaitingCorrection(true);
+      showReview(source, provisional, readSentence);
+    }
+    const withdraw = () => {
+      if (!provisional || !mountedRef.current) return;
+      if (provisional.is_correct) cancelSpeechRef.current?.();
+      setResult((current) => current === provisional ? null : current);
+      setCard((current) => current?.attempt_id === source.attempt_id ? source : current);
+      setAnswer((current) => current === "" ? value : current);
+      currentQuestionRef.current = { ...currentQuestionRef.current, card: source, result: null };
+    };
     await guarded(async () => {
       let review: ReviewResult;
       try {
-        await meaningExposureQueue.flush(card.attempt_id);
+        await hintQueue.flush(source.attempt_id);
+        await meaningExposureQueue.flush(source.attempt_id);
         readCache.invalidate(["/api/stats"]);
         review = await request<ReviewResult>("/api/review", {
           method: "POST",
-          body: JSON.stringify({ word_id: card.id, sense_id: card.sense_id, learning_unit_id: card.learning_unit_id, example_id: card.example_id, user_answer: value, attempt_id: card.attempt_id, active_response_ms: Math.round(activeTimeRef.current) })
+          body: JSON.stringify({ word_id: source.id, sense_id: source.sense_id, learning_unit_id: source.learning_unit_id, example_id: source.example_id, user_answer: value, attempt_id: source.attempt_id, active_response_ms: activeResponseMs })
         });
       } catch (caught) {
+        withdraw();
+        finish(false);
         // Another device or a lost response may already have completed this round.
         if (caught instanceof ApiError && caught.status === 409) {
           await loadNext();
@@ -486,19 +592,27 @@ function Trainer({ user, onSignedOut, onSessionChanged, updateAvailable, checkVe
         throw caught;
       }
       if (!mountedRef.current) return;
-      setResult(review);
-      if (!review.is_correct) setCard({ ...card, needs_correction: true });
-      if (!review.is_correct) setAnswer("");
-      if (pageRef.current === "study") {
-        if (readSentence) playSentence(review.example_sentence, review.is_correct);
-        focusAnswer();
+      if (provisional && provisional.is_correct === review.is_correct) {
+        // Same verdict: keep the screen, speech and any correction already typed.
+        setResult((current) => current === provisional ? review : current);
+        if (currentQuestionRef.current.result === provisional) currentQuestionRef.current = { ...currentQuestionRef.current, result: review };
+      } else {
+        withdraw();
+        currentQuestionRef.current = { ...currentQuestionRef.current, result: review };
+        showReview(source, review, readSentence);
       }
+      finish(true);
+      if (review.is_correct) prefetchNext(source.attempt_id);
       // A failed stats refresh must never cause an accepted answer to be posted
       // again. Review feedback and advancement do not depend on this request.
       void guarded(loadStats);
     });
+    finish(false);
     submittingRef.current = false;
-    if (mountedRef.current) setSubmitting(false);
+    if (mountedRef.current) {
+      setSubmitting(false);
+      setAwaitingCorrection(false);
+    }
   }
 
   function submit(event: FormEvent) {
@@ -524,15 +638,26 @@ function Trainer({ user, onSignedOut, onSessionChanged, updateAvailable, checkVe
       speak(result?.correct_answer ?? card.word);
       return;
     }
+    const source = card;
+    const reveal = () => {
+      setCard((current) => current?.attempt_id === source.attempt_id ? { ...current, pronunciation_used: true } : current);
+      speak(source.word);
+    };
+    if (source.pronunciation_used) { reveal(); return; }
+    const { durable, response } = hintQueue.record(source.attempt_id);
+    if (durable) {
+      // Saved on this device first; the next review or card request delivers it.
+      response.catch(() => {});
+      reveal();
+      return;
+    }
     hintPendingRef.current = true;
     setHintPending(true);
     try {
       await guarded(async () => {
-        // Persist before revealing the sound, including across refresh/devices.
-        await request("/api/study/hint", { method: "POST", body: JSON.stringify({ attempt_id: card.attempt_id, kind: "pronunciation" }) });
-        if (!mountedRef.current) return;
-        setCard((current) => current?.attempt_id === card.attempt_id ? { ...current, pronunciation_used: true } : current);
-        speak(card.word);
+        // Without local storage, persist on the server before revealing the sound.
+        await response;
+        if (mountedRef.current) reveal();
       });
     } finally {
       hintPendingRef.current = false;
@@ -748,6 +873,7 @@ function Trainer({ user, onSignedOut, onSessionChanged, updateAvailable, checkVe
     navigator.serviceWorker?.addEventListener("message", openStudy);
     if (fromNotification) syncPage();
     const unsubscribe = onApiWrite((write) => {
+      if (write.path !== "/api/next") writeSeqRef.current++;
       readCache.invalidateWrite(write);
       setWriteEpoch((value) => value + 1);
       // Speech changes also save settings outside this component. Revalidate
@@ -757,6 +883,7 @@ function Trainer({ user, onSignedOut, onSessionChanged, updateAvailable, checkVe
       });
     });
     void meaningExposureQueue.flush().catch(() => {});
+    void hintQueue.flush().catch(() => {});
     void studyContentCache.syncCatalog(version).catch((error) => {
       if (isUnauthorized(error)) onSignedOut();
     });
@@ -786,6 +913,7 @@ function Trainer({ user, onSignedOut, onSessionChanged, updateAvailable, checkVe
         return;
       }
       if (force) await syncSpeech();
+      if (force) await hintQueue.flush();
       if (force) await meaningExposureQueue.flush();
       if (!mountedRef.current) return;
       if (force) {
@@ -843,6 +971,9 @@ function Trainer({ user, onSignedOut, onSessionChanged, updateAvailable, checkVe
     } else if (page === "home") {
       // Settings, word lists and an applied assessment all change these counts.
       void guarded(async () => { await Promise.all([loadStats(), loadWordLists()]); });
+      // The first card is ready before "start learning" is tapped. The server
+      // returns this same open round later, so an unused request changes nothing.
+      if (!hasStarted && !card && !prefetchRef.current) prefetchNext("");
     }
   }, [page]);
 
@@ -948,7 +1079,7 @@ function Trainer({ user, onSignedOut, onSessionChanged, updateAvailable, checkVe
         {card || loading ? (
           <StudyCard card={card} result={result} answer={answer} showTranslation={settings.show_sentence_translation}
             soundIcon={<Icon name="sound" />} message={message} loading={loading} submitting={submitting}
-            readingCorrectAnswer={readingCorrectAnswer} busy={busy || !card}
+            readingCorrectAnswer={readingCorrectAnswer} busy={(busy && !(awaitingCorrection && !result?.is_correct)) || !card}
             wordHintDisabled={!card || !speechSupported || hintPending || loading || submitting || mutePending}
             inputRef={inputRef} questionRef={questionRef} onSubmit={submit} onEnter={handleEnter}
             onWordHint={() => { void playWordHint(); }} onAnswerChange={handleAnswerChange} />
@@ -976,7 +1107,7 @@ function Trainer({ user, onSignedOut, onSessionChanged, updateAvailable, checkVe
           <button type="button" className="icon-button" onClick={() => navigate("home")} aria-label="返回首页"><Icon name="back" /></button>
           <h1>学习日历</h1><span className="header-spacer" />
         </header>
-        <LearningCalendar timezone={user.timezone} onSignedOut={onSignedOut} />
+        <LearningCalendar accountId={user.id} timezone={user.timezone} onSignedOut={onSignedOut} />
       </section> : null}
 
       {page === "settings" ? (

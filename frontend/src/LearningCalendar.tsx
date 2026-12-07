@@ -12,6 +12,9 @@ type CalendarData = {
   summary: { learning_days: number; completed_cards: number };
 };
 
+// Months already seen paint at once and are refreshed behind the screen.
+const calendarCache = new Map<string, CalendarData>();
+
 function localToday(timezone: string) {
   const parts = new Intl.DateTimeFormat("en", {
     timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit"
@@ -33,8 +36,8 @@ function intensity(day: CalendarDay) {
   return 4;
 }
 
-export function LearningCalendar({ timezone, onSignedOut }: {
-  timezone: string; onSignedOut: () => void;
+export function LearningCalendar({ accountId, timezone, onSignedOut }: {
+  accountId: number; timezone: string; onSignedOut: () => void;
 }) {
   const [today, setToday] = useState(() => localToday(timezone));
   const [month, setMonth] = useState(() => today.slice(0, 7));
@@ -46,11 +49,19 @@ export function LearningCalendar({ timezone, onSignedOut }: {
   useEffect(() => watchForeground(() => setRevision(value => value + 1)), []);
   useEffect(() => {
     const controller = new AbortController();
-    setData(null);
+    const cached = calendarCache.get(`${accountId}:${month}`);
+    setData(cached ?? null);
     setError("");
     void request<CalendarData>(`/api/learning-calendar?month=${month}`, { signal: controller.signal })
       .then(payload => {
+        calendarCache.set(`${accountId}:${month}`, payload);
         if (controller.signal.aborted) return;
+        // Warm the previous month so the back arrow also responds at once.
+        const previous = shiftedMonth(month, -1);
+        if (previous >= "0001-01" && !calendarCache.has(`${accountId}:${previous}`)) {
+          void request<CalendarData>(`/api/learning-calendar?month=${previous}`)
+            .then(older => { calendarCache.set(`${accountId}:${previous}`, older); }).catch(() => {});
+        }
         setToday(payload.today);
         setData(payload);
         setSelected(current => current.startsWith(month) && current <= payload.today
@@ -58,10 +69,10 @@ export function LearningCalendar({ timezone, onSignedOut }: {
       }).catch(caught => {
         if (controller.signal.aborted) return;
         if (isUnauthorized(caught)) onSignedOut();
-        else setError(errorMessage(caught));
+        else if (!cached) setError(errorMessage(caught));
       });
     return () => controller.abort();
-  }, [month, revision, onSignedOut]);
+  }, [accountId, month, revision, onSignedOut]);
 
   const [year, number] = month.split("-").map(Number);
   const offset = (new Date(`${month}-01T00:00:00Z`).getUTCDay() + 6) % 7;

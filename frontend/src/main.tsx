@@ -6,6 +6,8 @@ import { registerAppWorker } from "./appWorker";
 import { initializeTheme } from "./theme";
 
 initializeTheme();
+// iOS Safari applies :active pressed styles only when a touch listener exists.
+document.addEventListener("touchstart", () => {}, { passive: true });
 void registerAppWorker().catch(() => {});
 
 ReactDOM.createRoot(document.getElementById("root")!).render(
