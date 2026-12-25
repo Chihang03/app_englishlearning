@@ -34,14 +34,14 @@ class MorphologyTests(unittest.TestCase):
         subset = deepcopy([w for w in full['words'] if w['word'] in words])
         subset.sort(key=lambda w: (w['word'] != 'say', w['word']))
         for position, word in enumerate(subset):
-            word['memberships'] = [{'list_id': 'starter_examples', 'position': position + 1}]
+            word['memberships'] = [{'list_id': 'morphology_test', 'position': position + 1}]
         catalog = self.directory / 'catalog.json'
-        catalog.write_text(json.dumps({'format_version': 2, 'lists': [], 'words': subset}, ensure_ascii=False))
+        catalog.write_text(json.dumps({'format_version': 2, 'lists': [{'id': 'morphology_test', 'title': '词形测试', 'default_selected': True}], 'words': subset}, ensure_ascii=False))
         self.bundle['catalog_sha256'] = hashlib.sha256(catalog.read_bytes()).hexdigest()
         self.forms = self.directory / 'forms.json'
         self.forms.write_text(json.dumps(self.bundle, ensure_ascii=False))
         for name, value in [('DATA_DIR', self.directory), ('DB_PATH', self.directory / 'test.db'),
-                            ('SEED_PATH', self.directory / 'no-seed'), ('VOCABULARY_CATALOG_PATH', catalog),
+                            ('CURATED_SENSES_PATH', self.directory / 'no-seed'), ('VOCABULARY_CATALOG_PATH', catalog),
                             ('WORD_FORMS_PATH', self.forms)]:
             p = patch.object(database, name, value)
             p.start()

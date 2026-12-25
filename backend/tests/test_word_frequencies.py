@@ -215,12 +215,11 @@ class WordFrequencyTests(unittest.TestCase):
 
 
 class ShippedFrequencyTests(unittest.TestCase):
-    def test_snapshot_covers_every_catalog_and_seed_head_with_embedded_credits(self):
+    def test_snapshot_covers_every_catalog_head_with_embedded_credits(self):
         root = Path(__file__).resolve().parents[1]/'data'
         catalog = json.loads((root/'vocabulary_catalog.json').read_text())
-        seed = json.loads((root/'seed_words.json').read_text())
         payload = json.loads(WORD_FREQUENCIES_PATH.read_text())
-        self.assertEqual(set(payload['words']), {w['word'].strip().casefold() for w in [*catalog['words'], *seed]})
+        self.assertEqual(set(payload['words']), {w['word'].strip().casefold() for w in catalog['words']})
         self.assertEqual(payload['source']['version'], '3.1.1')
         self.assertEqual(payload['source']['data_license'], 'CC-BY-SA-4.0')
         self.assertIn('SUBTLEX', payload['source']['notice'])

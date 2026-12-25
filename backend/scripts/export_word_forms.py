@@ -37,7 +37,6 @@ def main() -> None:
     data = Path(__file__).resolve().parents[1]/"data"
     catalog = json.loads((data/"vocabulary_catalog.json").read_text())
     entries = {w["word"].casefold(): {} for w in catalog["words"]}
-    entries.update({w["word"].casefold(): {} for w in json.loads((data/"seed_words.json").read_text())})
     with tempfile.TemporaryDirectory(prefix="word-forms-export-") as folder:
         Glossary = _pyglossary_class(Path(folder))
         for language, name in (("en", "New Oxford American Dictionary.dictionary"),

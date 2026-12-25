@@ -41,7 +41,7 @@ backend/
     senses.py        # 义项、例句、旧进度迁移
     sense_learning.py # 按义项选卡、评分与统计
   data/
-    seed_words.json  # 小型内置示例词库
+    curated_senses.json # 12 个词的人工义项与例句，并入公共词库
     source_word_lists.json # 词表分类与词头快照
     vocabulary_catalog.json # 单词、义项及配套例句（format_version=2）
     vocabulary_export_report.json # 覆盖数、英文释义义项数、未配对词清单
@@ -112,11 +112,11 @@ english-server --database /data/vocabulary.db --listen 127.0.0.1:8000 --enable-a
 | `WEBAUTHN_RP_NAME` | `Context Vocabulary Trainer` | 创建通行密钥时显示的服务名称。 |
 | `WEBAUTHN_ORIGINS` | `http://localhost:5173,http://localhost:8000` | 逗号分隔的前端来源白名单，必须包含协议和实际端口，不含路径或末尾 `/`。正式环境必须 HTTPS；HTTP 仅允许 localhost。 |
 
-注意 `seed_words.json` 始终随代码从仓库读取，不受 `DATA_DIR` 影响。
+注意 `curated_senses.json` 始终随代码从仓库读取，不受 `DATA_DIR` 影响。
 
 ## 数据
 
-历史 Python 参考实现首次启动时会自动创建 `$DATA_DIR/vocabulary.db`（默认 `backend/data/vocabulary.db`），并导入 `seed_words.json` 与本地化的 `vocabulary_catalog.json`。没有合格例句的源词不会导入为可学记录。后续学习记录、SRS 状态、词库选择和显示设置写入同一个 SQLite 数据库。
+历史 Python 参考实现首次启动时会自动创建 `$DATA_DIR/vocabulary.db`（默认 `backend/data/vocabulary.db`），并导入本地化的 `vocabulary_catalog.json`，再合并 `curated_senses.json` 中的人工义项。没有合格例句的源词不会导入为可学记录。后续学习记录、SRS 状态、词库选择和显示设置写入同一个 SQLite 数据库。
 
 ## API 摘要
 
@@ -397,7 +397,7 @@ python3 backend/scripts/build_morphology_bundle.py
 
 `backend/scripts/morphology_overrides.json` 保存人工核对补充及原始记录 SHA-256，通用提取不依赖该名单。已审核记录变化会中止构建并要求重新审核；自动证据保留原记录指纹；catalog 指纹不匹配时运行端停用归并证据。完整词库构建及独立词形导出也会重建该证据。`backend/tests/test_morphology_export.py` 验证空审核名单也能提取词形、同词性同形词的范围和无例句派生词，`backend/tests/test_morphology.py` 验证分类、旧历史接入和迁移。
 
-每个账号有独立的 SRS 进度、复习历史和显示设置。`seed_words.json` 和 `vocabulary_catalog.json` 的词属于**公共词库**（`owner_id` 为 NULL），所有人可见。当前不提供用户新增或批量导入词汇的能力；历史私有词条及其义项、复习进度和学习记录保留，继续按原账号隔离。
+每个账号有独立的 SRS 进度、复习历史和显示设置。`vocabulary_catalog.json` 的词属于**公共词库**（`owner_id` 为 NULL），所有人可见。当前不提供用户新增或批量导入词汇的能力；历史私有词条及其义项、复习进度和学习记录保留，继续按原账号隔离。
 
 ## 时区
 

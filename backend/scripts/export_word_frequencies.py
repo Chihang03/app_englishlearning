@@ -17,15 +17,14 @@ ROOT = Path(__file__).resolve().parents[1]
 WORDFREQ_VERSION = '3.1.1'
 
 
-def export(catalog_path: Path, seed_path: Path, output_path: Path) -> dict:
+def export(catalog_path: Path, output_path: Path) -> dict:
     from wordfreq import tokenize, zipf_frequency
 
     package = distribution('wordfreq')
     if package.version != WORDFREQ_VERSION:
         raise ValueError(f'Install wordfreq=={WORDFREQ_VERSION} to reproduce this snapshot')
     catalog = json.loads(catalog_path.read_text(encoding='utf-8'))
-    seed = json.loads(seed_path.read_text(encoding='utf-8')) if seed_path.exists() else []
-    heads = sorted({normalize_headword(w['word']) for w in [*catalog['words'], *seed]})
+    heads = sorted({normalize_headword(w['word']) for w in catalog['words']})
     words = {}
     for head in heads:
         # Multi-token combinations receive heuristic estimates in wordfreq;
@@ -55,11 +54,10 @@ def export(catalog_path: Path, seed_path: Path, output_path: Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--catalog', type=Path, default=ROOT/'data'/'vocabulary_catalog.json')
-    parser.add_argument('--seed', type=Path, default=ROOT/'data'/'seed_words.json')
     parser.add_argument('--output', type=Path, default=ROOT/'data'/'word_frequencies.json')
     parser.add_argument('--report', type=Path, default=ROOT/'data'/'word_frequency_report.json')
     args = parser.parse_args()
-    payload = export(args.catalog, args.seed, args.output)
+    payload = export(args.catalog, args.output)
     measured = sum(score is not None for score in payload['words'].values())
     catalog = json.loads(args.catalog.read_text(encoding='utf-8'))
     scores = payload['words']

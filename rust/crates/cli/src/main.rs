@@ -50,7 +50,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Apply plain-language names to the public word lists; idempotent.
+    /// Apply plain-language names to the public word lists and remove retired ones; idempotent.
     RelabelWordLists {
         #[arg(long)]
         database: PathBuf,

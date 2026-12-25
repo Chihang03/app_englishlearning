@@ -34,3 +34,18 @@ class NativeOperationsTests(unittest.TestCase):
         self.run_cli('inspect','--database',self.db,ok=False);self.assertFalse(self.db.exists())
         with sqlite3.connect(self.db) as c:c.execute('PRAGMA user_version=999')
         before=self.db.read_bytes();self.run_cli('inspect','--database',self.db,ok=False);self.assertEqual(self.db.read_bytes(),before)
+    def test_relabel_word_lists_removes_retired_starter_list_but_keeps_words(self):
+        self.run_cli('init','--database',self.db)
+        with sqlite3.connect(self.db) as c:
+            c.execute("INSERT INTO users(username,password_hash,timezone,created_at,role) VALUES('learner','x','UTC','2026-01-01','learner')")
+            c.execute("INSERT INTO words(owner_id,word,part_of_speech,definition_cn,example_sentence,pronunciation) VALUES(NULL,'vivid','形容词','生动的','A vivid dream.','vivid')")
+            for list_id,title in [('starter_examples','内置例词'),('ngsl_core','NGSL')]:
+                c.execute("INSERT INTO vocabulary_lists(list_id,title,description,source_url) VALUES(?,?,'','')",(list_id,title))
+                c.execute("INSERT INTO word_list_memberships(list_id,word_id,position) VALUES(?,1,1)",(list_id,))
+                c.execute("INSERT INTO user_vocabulary_lists(user_id,list_id,selected) VALUES(1,?,1)",(list_id,))
+        self.assertEqual(self.run_cli('relabel-word-lists','--database',self.db),{'word_lists_relabeled':1,'word_lists_removed':1})
+        with sqlite3.connect(self.db) as c:
+            for table in ('vocabulary_lists','word_list_memberships','user_vocabulary_lists'):
+                self.assertEqual([r[0] for r in c.execute(f'SELECT list_id FROM {table}')],['ngsl_core'],table)
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM words').fetchone()[0],1)
+        self.assertEqual(self.run_cli('relabel-word-lists','--database',self.db),{'word_lists_relabeled':0,'word_lists_removed':0})
